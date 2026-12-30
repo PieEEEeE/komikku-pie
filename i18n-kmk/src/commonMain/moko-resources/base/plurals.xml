@@ -1,3 +1,20 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- Migration -->
+    <plurals name="migrationListScreen_duplicateBadge">
+        <item quantity="one">+%d duplicate</item>
+        <item quantity="other">+%d duplicates</item>
+    </plurals>
+    <plurals name="migrationListScreen_migrateDialog_duplicatesText">
+        <item quantity="one">%d duplicate library entry will also be merged and removed.</item>
+        <item quantity="other">%d duplicate library entries will also be merged and removed.</item>
+    </plurals>
+    <plurals name="migrationListScreen_migrateDialog_inLibraryText">
+        <item quantity="one">%d entry is already in your library and its reading data will be merged.</item>
+        <item quantity="other">%d entries are already in your library and their reading data will be merged.</item>
+    </plurals>
+    <plurals name="migration_dialog_remove_duplicates">
+        <item quantity="one">Remove %d duplicate entry</item>
+        <item quantity="other">Remove %d duplicate entries</item>
+    </plurals>
 </resources>

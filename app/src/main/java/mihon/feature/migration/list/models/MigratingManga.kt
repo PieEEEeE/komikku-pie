@@ -32,6 +32,10 @@ class MigratingManga(
             val chapterCount: Int,
             val latestChapter: Double?,
             val source: String,
+            // KMK -->
+            val targetInLibrary: Boolean = false,
+            val duplicateIds: Set<Long> = emptySet(),
+            // KMK <--
         ) : SearchResult
     }
 }

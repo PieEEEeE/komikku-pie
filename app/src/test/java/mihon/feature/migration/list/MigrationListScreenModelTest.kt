@@ -23,6 +23,8 @@ import kotlinx.coroutines.test.UnconfinedTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
 import kotlinx.coroutines.withTimeout
+import mihon.domain.migration.models.MigrationFlag
+import mihon.domain.migration.usecases.GetMigrationDuplicates
 import mihon.domain.migration.usecases.MigrateMangaUseCase
 import mihon.domain.source.interactor.UpdateMangaFromRemote
 import mihon.feature.migration.list.models.MigratingManga
@@ -53,9 +55,12 @@ class MigrationListScreenModelTest {
     private val currentSource = source(CURRENT_SOURCE_ID)
     private val targetSource = source(TARGET_SOURCE_ID)
 
+    private val migrationFlagsPref = InMemoryPreference("migration_flags", null, MigrationFlag.entries.toSet())
+
     private val sourcePreferences = mockk<SourcePreferences> {
         every { enabledLanguages } returns InMemoryPreference("languages", null, setOf("en"))
         every { migrationSources } returns InMemoryPreference("sources", null, listOf(TARGET_SOURCE_ID))
+        every { migrationFlags } returns migrationFlagsPref
         every { migrationHideUnmatched } returns InMemoryPreference("hide_unmatched", null, false)
         every { migrationHideWithoutUpdates } returns InMemoryPreference("hide_without_updates", null, false)
         every { migrationPrioritizeByChapters } returns InMemoryPreference("by_chapters", null, false)
@@ -82,6 +87,10 @@ class MigrationListScreenModelTest {
         coEvery { this@mockk(any<Manga>(), any(), any(), any(), any(), any()) } returns Result.failure(error)
         coEvery { this@mockk(any<Source>(), any(), any(), any(), any(), any(), any()) } returns Result.failure(error)
     }
+    private val getMigrationDuplicates = mockk<GetMigrationDuplicates> {
+        coEvery { this@mockk(any(), any()) } returns GetMigrationDuplicates.MigrationDuplicates(false, emptyList())
+    }
+    private val migrateManga = mockk<MigrateMangaUseCase>(relaxed = true)
 
     private lateinit var previousInjekt: InjektScope
 
@@ -150,8 +159,93 @@ class MigrationListScreenModelTest {
         migrating.searchResult.value shouldBe SearchResult.NotFound
     }
 
-    private fun screenModel(runManually: Boolean = false) = MigrationListScreenModel(
-        mangaIds = listOf(current.id),
+    @Test
+    fun `showMigrateDialog includes in-library and duplicate counts when migrating`() = runBlocking<Unit> {
+        val duplicate = Manga.create().copy(id = 3L, source = 30L, url = "/dup", ogTitle = TITLE, favorite = true)
+        coEvery { targetSource.getSearchManga(any(), any(), any()) } returns MangasPage(
+            listOf(
+                SManga.create().apply {
+                    url = target.url
+                    title = TITLE
+                },
+            ),
+            hasNextPage = false,
+        )
+        coEvery { getMigrationDuplicates(current, target) } returns GetMigrationDuplicates.MigrationDuplicates(
+            targetInLibrary = true,
+            duplicates = listOf(duplicate),
+        )
+
+        val model = screenModel()
+        val migrating = migratingManga(model)
+        val result = withTimeout(10.seconds) { migrating.searchResult.first { it != SearchResult.Searching } }
+            .shouldBeInstanceOf<SearchResult.Success>()
+
+        result.targetInLibrary shouldBe true
+        result.duplicateIds shouldBe setOf(3L)
+
+        model.showMigrateDialog(copy = false)
+        val migrateDialog = model.state.value.dialog.shouldBeInstanceOf<MigrationListScreenModel.Dialog.Migrate>()
+        migrateDialog.inLibraryCount shouldBe 1
+        migrateDialog.duplicateCount shouldBe 1
+
+        model.showMigrateDialog(copy = true)
+        val copyDialog = model.state.value.dialog.shouldBeInstanceOf<MigrationListScreenModel.Dialog.Migrate>()
+        copyDialog.inLibraryCount shouldBe 0
+        copyDialog.duplicateCount shouldBe 0
+
+        migrationFlagsPref.set(MigrationFlag.entries.toSet() - MigrationFlag.REMOVE_DUPLICATES)
+        model.showMigrateDialog(copy = false)
+        val noDedupeDialog = model.state.value.dialog.shouldBeInstanceOf<MigrationListScreenModel.Dialog.Migrate>()
+        noDedupeDialog.inLibraryCount shouldBe 1
+        noDedupeDialog.duplicateCount shouldBe 0
+    }
+
+    @Test
+    fun `migrateMangas skips batch entry already removed as a duplicate of an earlier item`() = runBlocking<Unit> {
+        val duplicateInBatch = Manga.create().copy(id = 3L, source = CURRENT_SOURCE_ID, url = "/dup", ogTitle = TITLE)
+        coEvery { getManga.await(duplicateInBatch.id) } returns duplicateInBatch
+        coEvery { targetSource.getSearchManga(any(), any(), any()) } returns MangasPage(
+            listOf(
+                SManga.create().apply {
+                    url = target.url
+                    title = TITLE
+                },
+            ),
+            hasNextPage = false,
+        )
+        coEvery {
+            migrateManga(
+                current = current,
+                target = target,
+                replace = true,
+                presetFlags = any(),
+                onDuplicatesRemoved = any(),
+                throttleFunc = any(),
+            )
+        } coAnswers {
+            val callback = arg<(List<Long>) -> Unit>(4)
+            callback(listOf(duplicateInBatch.id))
+        }
+
+        val model = screenModel(mangaIds = listOf(current.id, duplicateInBatch.id))
+        val items = withTimeout(10.seconds) { model.state.first { it.items.size == 2 }.items }
+        items.forEach { item ->
+            withTimeout(10.seconds) { item.searchResult.first { it is SearchResult.Success } }
+        }
+
+        model.migrateMangas()
+        withTimeout(10.seconds) { model.navigateBackEvent.first() }
+
+        coVerify(exactly = 1) { migrateManga(current = current, target = target, replace = true, any(), any(), any()) }
+        coVerify(exactly = 0) { migrateManga(current = duplicateInBatch, target = any(), replace = any(), any(), any(), any()) }
+    }
+
+    private fun screenModel(
+        mangaIds: Collection<Long> = listOf(current.id),
+        runManually: Boolean = false,
+    ) = MigrationListScreenModel(
+        mangaIds = mangaIds,
         extraSearchQuery = null,
         runManually = runManually,
         preferences = sourcePreferences,
@@ -159,8 +253,9 @@ class MigrationListScreenModelTest {
         getManga = getManga,
         networkToLocalManga = networkToLocalManga,
         getChaptersByMangaId = getChaptersByMangaId,
-        migrateManga = mockk<MigrateMangaUseCase>(),
+        migrateManga = migrateManga,
         updateMangaFromRemote = updateMangaFromRemote,
+        getMigrationDuplicates = getMigrationDuplicates,
     )
 
     private suspend fun migratingManga(model: MigrationListScreenModel): MigratingManga = withTimeout(10.seconds) {

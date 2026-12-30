@@ -1,6 +1,7 @@
 package eu.kanade.domain
 
 import eu.kanade.domain.extension.interactor.RefreshExtensionStores
+import mihon.domain.migration.usecases.GetMigrationDuplicates
 import tachiyomi.data.libraryUpdateError.LibraryUpdateErrorRepositoryImpl
 import tachiyomi.data.libraryUpdateError.LibraryUpdateErrorWithRelationsRepositoryImpl
 import tachiyomi.data.libraryUpdateErrorMessage.LibraryUpdateErrorMessageRepositoryImpl
@@ -39,5 +40,6 @@ class KMKDomainModule : InjektModule {
         addFactory { InsertLibraryUpdateErrors(get()) }
 
         addFactory { RefreshExtensionStores(get(), get()) }
+        addFactory { GetMigrationDuplicates(get(), get()) }
     }
 }

@@ -27,6 +27,8 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import logcat.LogPriority
+import mihon.domain.migration.models.MigrationFlag
+import mihon.domain.migration.usecases.GetMigrationDuplicates
 import mihon.domain.migration.usecases.MigrateMangaUseCase
 import mihon.domain.source.interactor.UpdateMangaFromRemote
 import mihon.feature.migration.list.models.MigratingManga
@@ -56,6 +58,9 @@ class MigrationListScreenModel(
     private val getChaptersByMangaId: GetChaptersByMangaId = Injekt.get(),
     private val migrateManga: MigrateMangaUseCase = Injekt.get(),
     private val updateMangaFromRemote: UpdateMangaFromRemote = Injekt.get(),
+    // KMK -->
+    private val getMigrationDuplicates: GetMigrationDuplicates = Injekt.get(),
+    // KMK <--
 ) : StateScreenModel<MigrationListScreenModel.State>(State()) {
 
     private val smartSearchEngine = SmartSourceSearchEngine(extraSearchQuery)
@@ -124,14 +129,25 @@ class MigrationListScreenModel(
         )
     }
 
-    private suspend fun Manga.toSuccessSearchResult(): SearchResult.Success {
+    private suspend fun Manga.toSuccessSearchResult(
+        // KMK -->
+        current: Manga,
+        // KMK <--
+    ): SearchResult.Success {
         val chapterInfo = getChapterInfo(id)
         val source = sourceManager.getOrStub(source).getNameForMangaInfo()
+        // KMK -->
+        val duplicateInfo = getMigrationDuplicates(current, this)
+        // KMK <--
         return SearchResult.Success(
             manga = this,
             chapterCount = chapterInfo.chapterCount,
             latestChapter = chapterInfo.latestChapter,
             source = source,
+            // KMK -->
+            targetInLibrary = duplicateInfo.targetInLibrary,
+            duplicateIds = duplicateInfo.duplicates.mapTo(mutableSetOf()) { it.id },
+            // KMK <--
         )
     }
 
@@ -198,7 +214,7 @@ class MigrationListScreenModel(
                 }
             }
 
-            manga.searchResult.value = result?.first?.toSuccessSearchResult() ?: SearchResult.NotFound
+            manga.searchResult.value = result?.first?.toSuccessSearchResult(/* KMK --> */ manga.manga /* KMK <-- */) ?: SearchResult.NotFound
 
             if (result == null && hideUnmatched) {
                 removeManga(manga)
@@ -312,7 +328,7 @@ class MigrationListScreenModel(
                 return@launchIO
             }
 
-            migratingManga.searchResult.value = result.toSuccessSearchResult()
+            migratingManga.searchResult.value = result.toSuccessSearchResult(/* KMK --> */ migratingManga.manga /* KMK <-- */)
             updateMigrationProgress()
         }
     }
@@ -329,10 +345,21 @@ class MigrationListScreenModel(
         migrateJob = screenModelScope.launchIO {
             mutableState.update { it.copy(dialog = Dialog.Progress(0f)) }
             val items = items
+            // KMK -->
+            val removedDuplicateIds = mutableSetOf<Long>()
+            // KMK <--
             try {
                 items.forEachIndexed { index, manga ->
                     try {
                         ensureActive()
+                        // KMK -->
+                        if (replace && manga.manga.id in removedDuplicateIds) {
+                            mutableState.update {
+                                it.copy(dialog = Dialog.Progress((index.toFloat() / items.size).coerceAtMost(1f)))
+                            }
+                            return@forEachIndexed
+                        }
+                        // KMK <--
                         val target = manga.searchResult.value.let {
                             if (it is SearchResult.Success) {
                                 it.manga
@@ -345,6 +372,9 @@ class MigrationListScreenModel(
                                 current = manga.manga,
                                 target = target,
                                 replace = replace,
+                                // KMK -->
+                                onDuplicatesRemoved = { removedDuplicateIds.addAll(it) },
+                                // KMK <--
                                 // SY -->
                                 throttleFunc = throttleManager::throttle,
                                 // SY <--
@@ -380,9 +410,17 @@ class MigrationListScreenModel(
         screenModelScope.launchIO {
             val manga = items.find { it.manga.id == mangaId } ?: return@launchIO
             val target = (manga.searchResult.value as? SearchResult.Success)?.manga ?: return@launchIO
-            migrateManga(current = manga.manga, target = target, replace = replace)
+            // KMK -->
+            val removedDuplicateIds = mutableListOf<Long>()
+            migrateManga(
+                current = manga.manga,
+                target = target,
+                replace = replace,
+                onDuplicatesRemoved = { removedDuplicateIds.addAll(it) },
+            )
 
-            removeManga(mangaId)
+            removeMangas(listOf(mangaId) + removedDuplicateIds)
+            // KMK <--
         }
     }
 
@@ -396,6 +434,19 @@ class MigrationListScreenModel(
             item.searchResult.value = SearchResult.NotFound
             updateMigrationProgress()
         }
+    }
+
+    private suspend fun removeMangas(mangaIds: Collection<Long>) {
+        val idsToRemove = mangaIds.toSet()
+        val removedItems = items.filter { it.manga.id in idsToRemove }
+        if (removedItems.isEmpty()) return
+        mutableState.update { state ->
+            state.copy(
+                items = state.items.filterNot { it.manga.id in idsToRemove }.toImmutableList(),
+            )
+        }
+        removedItems.forEach { it.migrationScope.cancel() }
+        updateMigrationProgress()
     }
     // KMK <--
 
@@ -421,12 +472,36 @@ class MigrationListScreenModel(
 
     fun showMigrateDialog(copy: Boolean) {
         mutableState.update { state ->
+            // KMK -->
+            val removeDuplicates = !copy && MigrationFlag.REMOVE_DUPLICATES in preferences.migrationFlags.get()
+            val successEntries = state.items.mapNotNull { item ->
+                val result = item.searchResult.value as? SearchResult.Success ?: return@mapNotNull null
+                item.manga.id to result
+            }
+            val targetIds = successEntries.mapTo(mutableSetOf()) { (_, result) -> result.manga.id }
+            val currentIds = successEntries.mapTo(mutableSetOf()) { (currentId, _) -> currentId }
+            val inLibraryCount = if (!copy) {
+                successEntries.count { (_, result) -> result.targetInLibrary }
+            } else {
+                0
+            }
+            val duplicateCount = if (removeDuplicates) {
+                successEntries
+                    .flatMap { (_, result) -> result.duplicateIds }
+                    .filterTo(mutableSetOf()) { it !in targetIds && it !in currentIds }
+                    .size
+            } else {
+                0
+            }
+            // KMK <--
             state.copy(
                 dialog = Dialog.Migrate(
                     copy = copy,
                     // KMK -->
                     totalCount = state.items.size,
                     skippedCount = state.items.count { it.searchResult.value == SearchResult.NotFound },
+                    inLibraryCount = inLibraryCount,
+                    duplicateCount = duplicateCount,
                     // KMK <--
                 ),
             )
@@ -464,7 +539,15 @@ class MigrationListScreenModel(
     )
 
     sealed interface Dialog {
-        data class Migrate(val copy: Boolean, val totalCount: Int, val skippedCount: Int) : Dialog
+        data class Migrate(
+            val copy: Boolean,
+            val totalCount: Int,
+            val skippedCount: Int,
+            // KMK -->
+            val inLibraryCount: Int = 0,
+            val duplicateCount: Int = 0,
+            // KMK <--
+        ) : Dialog
         data class Progress(@FloatRange(0.0, 1.0) val progress: Float) : Dialog
         data object Exit : Dialog
 

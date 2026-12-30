@@ -85,7 +85,12 @@ fun MigrationConfigScreenSheet(
                     horizontalArrangement = Arrangement.spacedBy(MaterialTheme.padding.small),
                 ) {
                     MigrationFlag.entries
-                        .fastFilterNot { it == MigrationFlag.REMOVE_DOWNLOAD }
+                        .fastFilterNot {
+                            it == MigrationFlag.REMOVE_DOWNLOAD ||
+                                // KMK -->
+                                it == MigrationFlag.REMOVE_DUPLICATES
+                            // KMK <--
+                        }
                         .fastForEach { flag ->
                             val selected = flag in migrationFlags
                             FilterChip(
@@ -128,6 +133,23 @@ fun MigrationConfigScreenSheet(
                         }
                     },
                 )
+                // KMK -->
+                val removeDuplicates = MigrationFlag.REMOVE_DUPLICATES in migrationFlags
+                MigrationSheetSwitchItem(
+                    title = stringResource(KMR.strings.migrationConfigScreen_removeDuplicatesTitle),
+                    subtitle = stringResource(KMR.strings.migrationConfigScreen_removeDuplicatesSubtitle),
+                    checked = removeDuplicates,
+                    onClick = {
+                        preferences.migrationFlags.getAndSet {
+                            if (MigrationFlag.REMOVE_DUPLICATES in it) {
+                                it - MigrationFlag.REMOVE_DUPLICATES
+                            } else {
+                                it + MigrationFlag.REMOVE_DUPLICATES
+                            }
+                        }
+                    },
+                )
+                // KMK <--
                 MigrationSheetDividerItem()
                 // KMK -->
                 if (fullSettings) {

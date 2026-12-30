@@ -131,6 +131,10 @@ class MigrationListScreen(
                     copy = dialog.copy,
                     totalCount = dialog.totalCount,
                     skippedCount = dialog.skippedCount,
+                    // KMK -->
+                    inLibraryCount = dialog.inLibraryCount,
+                    duplicateCount = dialog.duplicateCount,
+                    // KMK <--
                     onMigrate = {
                         if (dialog.copy) {
                             screenModel.copyMangas()

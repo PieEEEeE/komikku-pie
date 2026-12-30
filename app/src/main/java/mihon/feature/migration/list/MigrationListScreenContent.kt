@@ -61,12 +61,14 @@ import kotlinx.collections.immutable.persistentListOf
 import mihon.feature.migration.list.models.MigratingManga
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.components.Badge
 import tachiyomi.presentation.core.components.BadgeGroup
 import tachiyomi.presentation.core.components.FastScrollLazyColumn
 import tachiyomi.presentation.core.components.material.Scaffold
 import tachiyomi.presentation.core.components.material.padding
 import tachiyomi.presentation.core.components.material.topSmallPaddingValues
+import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.util.plus
 
@@ -190,6 +192,10 @@ fun MigrationListItem(
     chapterCount: Int,
     latestChapter: Double?,
     onClick: () -> Unit,
+    // KMK -->
+    inLibrary: Boolean = false,
+    duplicateCount: Int = 0,
+    // KMK <--
 ) {
     Column(
         modifier = modifier
@@ -232,6 +238,15 @@ fun MigrationListItem(
             )
             BadgeGroup(modifier = Modifier.padding(4.dp)) {
                 Badge(text = "$chapterCount")
+                // KMK -->
+                if (inLibrary) {
+                    Badge(
+                        text = stringResource(MR.strings.in_library),
+                        color = MaterialTheme.colorScheme.tertiary,
+                        textColor = MaterialTheme.colorScheme.onTertiary,
+                    )
+                }
+                // KMK <--
             }
         }
 
@@ -258,6 +273,21 @@ fun MigrationListItem(
                 maxLines = 1,
                 style = MaterialTheme.typography.bodyMedium,
             )
+            // KMK -->
+            if (duplicateCount > 0) {
+                Text(
+                    text = pluralStringResource(
+                        KMR.plurals.migrationListScreen_duplicateBadge,
+                        duplicateCount,
+                        duplicateCount,
+                    ),
+                    overflow = TextOverflow.Ellipsis,
+                    maxLines = 1,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.tertiary,
+                )
+            }
+            // KMK <--
         }
     }
 }
@@ -312,6 +342,10 @@ fun MigrationListItemResult(
                     chapterCount = result.chapterCount,
                     latestChapter = result.latestChapter,
                     onClick = { onItemClick(result.manga) },
+                    // KMK -->
+                    inLibrary = result.targetInLibrary,
+                    duplicateCount = result.duplicateIds.size,
+                    // KMK <--
                 )
             }
         }

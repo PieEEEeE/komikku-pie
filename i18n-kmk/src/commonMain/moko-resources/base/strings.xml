@@ -193,6 +193,10 @@
     <string name="current_">Current: %1$s</string>
     <string name="migrationConfigScreen_smartSearchSingleEntryTitle">Use smart search</string>
     <string name="migrationConfigScreen_smartSearchSingleEntrySubtitle">If enabled, automatically picks the best match result. Otherwise, shows all search results for manual selection.</string>
+    <string name="migration_remove_duplicates">Remove duplicate entries</string>
+    <string name="migrationConfigScreen_removeDuplicatesTitle">Remove duplicate library entries</string>
+    <string name="migrationConfigScreen_removeDuplicatesSubtitle">Merge reading data and remove duplicate entries of the same title from your library when migrating</string>
+    <string name="migration_dialog_target_in_library">Target entry is already in your library. Reading data will be merged when migrating.</string>
     <!-- Misc -->
     <string name="job_failed_schedule_update_check">Failed to schedule automatic library update: %s</string>
     <string name="library_export_failed">Couldn't export the library</string>

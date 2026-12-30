@@ -5,6 +5,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
@@ -27,14 +28,18 @@ import eu.kanade.tachiyomi.data.cache.CoverCache
 import eu.kanade.tachiyomi.data.download.DownloadManager
 import kotlinx.coroutines.flow.update
 import mihon.domain.migration.models.MigrationFlag
+import mihon.domain.migration.usecases.GetMigrationDuplicates
 import mihon.domain.migration.usecases.MigrateMangaUseCase
 import mihon.feature.common.utils.getLabel
 import tachiyomi.core.common.util.lang.launchIO
+import tachiyomi.core.common.util.lang.withIOContext
 import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.i18n.MR
+import tachiyomi.i18n.kmk.KMR
 import tachiyomi.presentation.core.components.LabeledCheckbox
 import tachiyomi.presentation.core.components.material.padding
+import tachiyomi.presentation.core.i18n.pluralStringResource
 import tachiyomi.presentation.core.i18n.stringResource
 import tachiyomi.presentation.core.screens.LoadingScreen
 import uy.kohesive.injekt.Injekt
@@ -74,9 +79,29 @@ internal fun Screen.MigrateMangaDialog(
             Column(
                 modifier = Modifier.verticalScroll(rememberScrollState()),
             ) {
+                // KMK -->
+                if (state.targetInLibrary) {
+                    Text(
+                        text = stringResource(KMR.strings.migration_dialog_target_in_library),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(bottom = MaterialTheme.padding.small),
+                    )
+                }
+                // KMK <--
                 state.applicableFlags.fastForEach { flag ->
                     LabeledCheckbox(
-                        label = stringResource(flag.getLabel()),
+                        label = /* KMK --> */ if (flag == MigrationFlag.REMOVE_DUPLICATES && state.duplicateCount > 0) {
+                            pluralStringResource(
+                                KMR.plurals.migration_dialog_remove_duplicates,
+                                state.duplicateCount,
+                                state.duplicateCount,
+                            )
+                        } else {
+                            /* KMK <-- */
+                            stringResource(flag.getLabel())
+                            /* KMK --> */
+                        }, /* KMK <-- */
                         checked = flag in state.selectedFlags,
                         onCheckedChange = { screenModel.toggleSelection(flag) },
                     )
@@ -131,9 +156,15 @@ private class MigrateDialogScreenModel(
     private val coverCache: CoverCache = Injekt.get(),
     private val downloadManager: DownloadManager = Injekt.get(),
     private val migrateManga: MigrateMangaUseCase = Injekt.get(),
+    // KMK -->
+    private val getMigrationDuplicates: GetMigrationDuplicates = Injekt.get(),
+    // KMK <--
 ) : StateScreenModel<MigrateDialogScreenModel.State>(State()) {
 
-    fun init(current: Manga, target: Manga) {
+    // KMK -->
+    suspend fun init(current: Manga, target: Manga) {
+        val duplicateInfo = withIOContext { getMigrationDuplicates(current, target) }
+        // KMK <--
         val applicableFlags = buildList {
             MigrationFlag.entries.forEach {
                 val applicable = when (it) {
@@ -147,6 +178,7 @@ private class MigrateDialogScreenModel(
                     MigrationFlag.REMOVE_DOWNLOAD -> downloadManager.getDownloadCount(current) > 0
                     // KMK -->
                     MigrationFlag.EXTRA -> true
+                    MigrationFlag.REMOVE_DUPLICATES -> duplicateInfo.duplicates.isNotEmpty()
                     // KMK <--
                 }
                 if (applicable) add(it)
@@ -159,6 +191,10 @@ private class MigrateDialogScreenModel(
                 target = target,
                 applicableFlags = applicableFlags,
                 selectedFlags = selectedFlags,
+                // KMK -->
+                targetInLibrary = duplicateInfo.targetInLibrary,
+                duplicateCount = duplicateInfo.duplicates.size,
+                // KMK <--
             )
         }
     }
@@ -197,5 +233,9 @@ private class MigrateDialogScreenModel(
         val selectedFlags: Set<MigrationFlag> = emptySet(),
         val isMigrating: Boolean = false,
         val isMigrated: Boolean = false,
+        // KMK -->
+        val targetInLibrary: Boolean = false,
+        val duplicateCount: Int = 0,
+        // KMK <--
     )
 }
