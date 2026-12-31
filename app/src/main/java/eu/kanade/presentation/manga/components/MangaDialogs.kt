@@ -2,11 +2,15 @@ package eu.kanade.presentation.manga.components
 
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -18,11 +22,14 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import dev.icerock.moko.resources.StringResource
+import eu.kanade.domain.chapter.interactor.RemoveDuplicateChapters
 import kotlinx.collections.immutable.toImmutableList
 import tachiyomi.core.common.preference.CheckboxState
+import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.interactor.FetchInterval
 import tachiyomi.i18n.MR
 import tachiyomi.i18n.kmk.KMR
@@ -115,6 +122,127 @@ fun ClearMangaDialog(
                             mutableList[index] = state.next() as CheckboxState.State<StringResource>
                             list = mutableList.toList()
                         },
+                    )
+                }
+            }
+        },
+    )
+}
+
+@Composable
+fun RemoveDuplicateChaptersDialog(
+    preview: RemoveDuplicateChapters.Preview,
+    onDismissRequest: () -> Unit,
+    onConfirm: (LibraryPreferences.DuplicateChapterMode, Boolean) -> Unit,
+) {
+    var selectedMode by remember {
+        mutableStateOf(
+            if (preview.sameScanlatorCount > 0) {
+                LibraryPreferences.DuplicateChapterMode.SameScanlator
+            } else {
+                LibraryPreferences.DuplicateChapterMode.AllScanlators
+            },
+        )
+    }
+    var deleteDownloads by remember { mutableStateOf(false) }
+
+    val selectedCount = when (selectedMode) {
+        LibraryPreferences.DuplicateChapterMode.SameScanlator -> preview.sameScanlatorCount
+        LibraryPreferences.DuplicateChapterMode.AllScanlators -> preview.allScanlatorsCount
+        LibraryPreferences.DuplicateChapterMode.Disabled -> 0
+    }
+    val selectedDownloadedCount = when (selectedMode) {
+        LibraryPreferences.DuplicateChapterMode.SameScanlator -> preview.sameScanlatorDownloadedCount
+        LibraryPreferences.DuplicateChapterMode.AllScanlators -> preview.allScanlatorsDownloadedCount
+        LibraryPreferences.DuplicateChapterMode.Disabled -> 0
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismissRequest,
+        dismissButton = {
+            TextButton(onClick = onDismissRequest) {
+                Text(text = stringResource(MR.strings.action_cancel))
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = selectedCount > 0,
+                onClick = {
+                    onDismissRequest()
+                    onConfirm(selectedMode, deleteDownloads && selectedDownloadedCount > 0)
+                },
+            ) {
+                Text(text = stringResource(MR.strings.action_remove))
+            }
+        },
+        title = {
+            Text(text = stringResource(KMR.strings.action_remove_duplicate_chapters))
+        },
+        text = {
+            Column {
+                Text(
+                    text = stringResource(KMR.strings.remove_duplicate_chapters_description),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                Spacer(modifier = Modifier.height(MaterialTheme.padding.small))
+                val modes = listOf(
+                    Triple(
+                        LibraryPreferences.DuplicateChapterMode.SameScanlator,
+                        stringResource(KMR.strings.pref_deduplicate_source_chapters_same_scanlator),
+                        preview.sameScanlatorCount,
+                    ),
+                    Triple(
+                        LibraryPreferences.DuplicateChapterMode.AllScanlators,
+                        stringResource(KMR.strings.pref_deduplicate_source_chapters_all_scanlators),
+                        preview.allScanlatorsCount,
+                    ),
+                )
+                modes.forEach { (mode, label, count) ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .selectable(
+                                selected = selectedMode == mode,
+                                enabled = count > 0,
+                                role = Role.RadioButton,
+                                onClick = { selectedMode = mode },
+                            )
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(
+                            selected = selectedMode == mode,
+                            onClick = null,
+                            enabled = count > 0,
+                        )
+                        Column(modifier = Modifier.padding(start = 12.dp)) {
+                            Text(
+                                text = label,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = if (count > 0) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+                                },
+                            )
+                            Text(
+                                text = pluralStringResource(
+                                    KMR.plurals.remove_duplicate_chapters_count,
+                                    count,
+                                    count,
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                }
+                if (selectedDownloadedCount > 0) {
+                    Spacer(modifier = Modifier.height(MaterialTheme.padding.extraSmall))
+                    LabeledCheckbox(
+                        label = stringResource(KMR.strings.remove_duplicate_chapters_delete_downloads),
+                        checked = deleteDownloads,
+                        onCheckedChange = { deleteDownloads = it },
                     )
                 }
             }

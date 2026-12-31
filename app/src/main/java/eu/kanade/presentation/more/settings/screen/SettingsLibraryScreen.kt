@@ -15,16 +15,23 @@ import androidx.core.content.ContextCompat
 import cafe.adriel.voyager.navigator.LocalNavigator
 import cafe.adriel.voyager.navigator.Navigator
 import cafe.adriel.voyager.navigator.currentOrThrow
+import eu.kanade.domain.manga.interactor.MergeDuplicateSourceManga
 import eu.kanade.presentation.category.visualName
+import eu.kanade.presentation.library.RemoveDuplicateMangaDialog
 import eu.kanade.presentation.more.settings.Preference
 import eu.kanade.presentation.more.settings.widget.TriStateListDialog
 import eu.kanade.tachiyomi.data.library.LibraryUpdateJob
 import eu.kanade.tachiyomi.ui.category.CategoryScreen
 import eu.kanade.tachiyomi.ui.category.genre.SortTagScreen
+import eu.kanade.tachiyomi.util.system.toast
 import kotlinx.collections.immutable.persistentListOf
 import kotlinx.collections.immutable.persistentMapOf
 import kotlinx.collections.immutable.toImmutableMap
 import kotlinx.coroutines.launch
+import tachiyomi.core.common.i18n.pluralStringResource
+import tachiyomi.core.common.i18n.stringResource
+import tachiyomi.core.common.util.lang.launchIO
+import tachiyomi.core.common.util.lang.withUIContext
 import tachiyomi.domain.category.interactor.GetCategories
 import tachiyomi.domain.category.interactor.ResetCategoryFlags
 import tachiyomi.domain.category.model.Category
@@ -242,6 +249,39 @@ object SettingsLibraryScreen : SearchableSettings {
     private fun getBehaviorGroup(
         libraryPreferences: LibraryPreferences,
     ): Preference.PreferenceGroup {
+        // KMK -->
+        val context = LocalContext.current
+        val scope = rememberCoroutineScope()
+        val mergeDuplicateSourceManga = remember { Injekt.get<MergeDuplicateSourceManga>() }
+        var duplicateSummaries by remember {
+            mutableStateOf<List<MergeDuplicateSourceManga.SourceDuplicateSummary>?>(null)
+        }
+
+        duplicateSummaries?.let { summaries ->
+            RemoveDuplicateMangaDialog(
+                summaries = summaries,
+                onDismissRequest = { duplicateSummaries = null },
+                onConfirm = { selectedGroups, deleteDownloads ->
+                    scope.launchIO {
+                        val result = mergeDuplicateSourceManga.merge(selectedGroups, deleteDownloads)
+                        withUIContext {
+                            val msg = if (result.removedEntries > 0) {
+                                context.pluralStringResource(
+                                    KMR.plurals.remove_duplicate_entries_removed,
+                                    result.removedEntries,
+                                    result.removedEntries,
+                                )
+                            } else {
+                                context.stringResource(KMR.strings.remove_duplicate_entries_none)
+                            }
+                            context.toast(msg)
+                        }
+                    }
+                },
+            )
+        }
+        // KMK <--
+
         return Preference.PreferenceGroup(
             title = stringResource(MR.strings.pref_behavior),
             preferenceItems = persistentListOf(
@@ -283,6 +323,36 @@ object SettingsLibraryScreen : SearchableSettings {
                     ),
                     title = stringResource(MR.strings.pref_mark_duplicate_read_chapter_read),
                 ),
+                // KMK -->
+                Preference.PreferenceItem.ListPreference(
+                    preference = libraryPreferences.deduplicateSourceChapters,
+                    entries = persistentMapOf(
+                        LibraryPreferences.DuplicateChapterMode.Disabled to
+                            stringResource(MR.strings.disabled),
+                        LibraryPreferences.DuplicateChapterMode.SameScanlator to
+                            stringResource(KMR.strings.pref_deduplicate_source_chapters_same_scanlator),
+                        LibraryPreferences.DuplicateChapterMode.AllScanlators to
+                            stringResource(KMR.strings.pref_deduplicate_source_chapters_all_scanlators),
+                    ),
+                    title = stringResource(KMR.strings.pref_deduplicate_source_chapters),
+                ),
+                Preference.PreferenceItem.TextPreference(
+                    title = stringResource(KMR.strings.pref_remove_duplicate_entries),
+                    subtitle = stringResource(KMR.strings.pref_remove_duplicate_entries_summary),
+                    onClick = {
+                        scope.launchIO {
+                            val found = mergeDuplicateSourceManga.scan()
+                            withUIContext {
+                                if (found.isEmpty()) {
+                                    context.toast(KMR.strings.remove_duplicate_entries_none)
+                                } else {
+                                    duplicateSummaries = found
+                                }
+                            }
+                        }
+                    },
+                ),
+                // KMK <--
                 Preference.PreferenceItem.SwitchPreference(
                     preference = libraryPreferences.hideMissingChapters,
                     title = stringResource(MR.strings.pref_hide_missing_chapter_indicators),

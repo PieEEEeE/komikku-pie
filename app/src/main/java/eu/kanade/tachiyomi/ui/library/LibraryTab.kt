@@ -32,6 +32,7 @@ import cafe.adriel.voyager.navigator.tab.TabOptions
 import eu.kanade.presentation.category.components.ChangeCategoryDialog
 import eu.kanade.presentation.library.DeleteLibraryMangaDialog
 import eu.kanade.presentation.library.LibrarySettingsDialog
+import eu.kanade.presentation.library.RemoveDuplicateMangaDialog
 import eu.kanade.presentation.library.ResetInfoMangaDialog
 import eu.kanade.presentation.library.components.LibraryContent
 import eu.kanade.presentation.library.components.LibraryToolbar
@@ -68,6 +69,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.receiveAsFlow
 import kotlinx.coroutines.launch
 import mihon.feature.migration.config.MigrationConfigScreen
+import tachiyomi.core.common.i18n.pluralStringResource
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.util.lang.launchIO
 import tachiyomi.domain.category.model.Category
@@ -189,6 +191,19 @@ data object LibraryTab : Tab {
                         Injekt.get<DownloadCache>().invalidateCache()
                         context.toast(MR.strings.download_cache_invalidated)
                     },
+                    // KMK -->
+                    onClickRemoveDuplicateEntries = {
+                        screenModel.scanAndOpenDuplicateEntriesDialog(
+                            onNoDuplicates = {
+                                scope.launch {
+                                    snackbarHostState.showSnackbar(
+                                        context.stringResource(KMR.strings.remove_duplicate_entries_none),
+                                    )
+                                }
+                            },
+                        )
+                    },
+                    // KMK <--
                     // For scroll overlay when no tab
                     scrollBehavior = scrollBehavior.takeIf { !state.showCategoryTabs },
                 )
@@ -394,6 +409,32 @@ data object LibraryTab : Tab {
                 ResetInfoMangaDialog(
                     onDismissRequest = onDismissRequest,
                     onConfirm = { screenModel.resetInfo(dialog.manga.map(Manga::id)) },
+                )
+            }
+            is LibraryScreenModel.Dialog.RemoveDuplicateEntries -> {
+                RemoveDuplicateMangaDialog(
+                    summaries = dialog.summaries,
+                    onDismissRequest = onDismissRequest,
+                    onConfirm = { selectedGroups, deleteDownloads ->
+                        screenModel.mergeDuplicateEntries(
+                            groups = selectedGroups,
+                            deleteDownloads = deleteDownloads,
+                            onComplete = { removedCount ->
+                                scope.launch {
+                                    val msg = if (removedCount > 0) {
+                                        context.pluralStringResource(
+                                            KMR.plurals.remove_duplicate_entries_removed,
+                                            removedCount,
+                                            removedCount,
+                                        )
+                                    } else {
+                                        context.stringResource(KMR.strings.remove_duplicate_entries_none)
+                                    }
+                                    snackbarHostState.showSnackbar(msg)
+                                }
+                            },
+                        )
+                    },
                 )
             }
             // KMK <--

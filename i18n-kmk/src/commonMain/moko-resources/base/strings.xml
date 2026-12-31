@@ -252,4 +252,19 @@
     <string name="pref_discord_show_download_button_summary">Displays a button to download the app</string>
     <string name="pref_discord_show_discord_button">Show Discord Button</string>
     <string name="pref_discord_show_discord_button_summary">Displays a button to join the Discord server</string>
+    <!-- Duplicate chapter removal -->
+    <string name="pref_deduplicate_source_chapters">Auto-remove duplicate chapters</string>
+    <string name="pref_deduplicate_source_chapters_same_scanlator">Same chapter &amp; scanlator</string>
+    <string name="pref_deduplicate_source_chapters_all_scanlators">Same chapter number (all scanlators)</string>
+    <string name="action_remove_duplicate_chapters">Remove duplicate chapters</string>
+    <string name="remove_duplicate_chapters_description">Removes duplicate chapters within each source while keeping downloaded, read, and bookmarked copies and preserving reading progress.</string>
+    <string name="remove_duplicate_chapters_delete_downloads">Also delete downloaded duplicate files</string>
+    <string name="remove_duplicate_chapters_none">No duplicate chapters found</string>
+    <!-- Duplicate library entry removal -->
+    <string name="action_remove_duplicate_entries">Remove duplicate entries</string>
+    <string name="pref_remove_duplicate_entries">Remove duplicate library entries</string>
+    <string name="pref_remove_duplicate_entries_summary">Scan each source for duplicate books (e.g. after URL changes) and merge their progress</string>
+    <string name="remove_duplicate_entries_description">Merges read chapters, bookmarks, reading history, categories, trackers, notes, and custom covers into the active entry and removes duplicate entries within each source.</string>
+    <string name="remove_duplicate_entries_delete_downloads">Also delete downloaded files of removed duplicates</string>
+    <string name="remove_duplicate_entries_none">No duplicate library entries found</string>
 </resources>

@@ -17,4 +17,22 @@
         <item quantity="one">Remove %d duplicate entry</item>
         <item quantity="other">Remove %d duplicate entries</item>
     </plurals>
+    <!-- Duplicate chapter removal -->
+    <plurals name="remove_duplicate_chapters_count">
+        <item quantity="one">%d duplicate</item>
+        <item quantity="other">%d duplicates</item>
+    </plurals>
+    <plurals name="remove_duplicate_chapters_removed">
+        <item quantity="one">Removed %d duplicate chapter</item>
+        <item quantity="other">Removed %d duplicate chapters</item>
+    </plurals>
+    <!-- Duplicate library entry removal -->
+    <plurals name="remove_duplicate_entries_action">
+        <item quantity="one">Merge &amp; remove (%d)</item>
+        <item quantity="other">Merge &amp; remove (%d)</item>
+    </plurals>
+    <plurals name="remove_duplicate_entries_removed">
+        <item quantity="one">Merged and removed %d duplicate library entry</item>
+        <item quantity="other">Merged and removed %d duplicate library entries</item>
+    </plurals>
 </resources>

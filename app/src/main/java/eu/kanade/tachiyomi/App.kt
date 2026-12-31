@@ -327,13 +327,12 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
             // Override the value passed as X-Requested-With in WebView requests
             val stackTrace = Thread.currentThread().stackTrace
             // KMK -->
-            val chromiumClasses = setOf("org.chromium.base.buildinfo", "org.chromium.base.apkinfo")
-            val chromiumMethods = setOf("getall", "getpackagename", "<init>")
-            // KMK <--
             val isChromiumCall = stackTrace.any { trace ->
-                trace.className.lowercase() in chromiumClasses &&
-                    trace.methodName.lowercase() in chromiumMethods
+                trace.className.startsWith(CHROMIUM_PACKAGE_PREFIX, ignoreCase = true) &&
+                    trace.className.lowercase() in CHROMIUM_CLASSES &&
+                    trace.methodName.lowercase() in CHROMIUM_METHODS
             }
+            // KMK <--
 
             if (isChromiumCall) return WebViewUtil.spoofedPackageName(applicationContext)
         } catch (_: Exception) {
@@ -440,3 +439,9 @@ class App : Application(), DefaultLifecycleObserver, SingletonImageLoader.Factor
 }
 
 private const val ACTION_DISABLE_INCOGNITO_MODE = "tachi.action.DISABLE_INCOGNITO_MODE"
+
+// KMK -->
+private const val CHROMIUM_PACKAGE_PREFIX = "org.chromium.base."
+private val CHROMIUM_CLASSES = setOf("org.chromium.base.buildinfo", "org.chromium.base.apkinfo")
+private val CHROMIUM_METHODS = setOf("getall", "getpackagename", "<init>")
+// KMK <--

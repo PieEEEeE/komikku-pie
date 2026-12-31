@@ -91,6 +91,13 @@ class LibraryPreferences(
         emptySet(),
     )
 
+    // KMK -->
+    val deduplicateSourceChapters: Preference<DuplicateChapterMode> = preferenceStore.getEnum(
+        "pref_deduplicate_source_chapters",
+        DuplicateChapterMode.SameScanlator,
+    )
+    // KMK <--
+
     // region Filter
 
     val filterDownloaded: Preference<TriState> = preferenceStore.getEnum(
@@ -277,6 +284,14 @@ class LibraryPreferences(
         Download,
         Disabled,
     }
+
+    // KMK -->
+    enum class DuplicateChapterMode {
+        Disabled,
+        SameScanlator,
+        AllScanlators,
+    }
+    // KMK <--
 
     // SY -->
 

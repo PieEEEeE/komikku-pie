@@ -5,17 +5,12 @@ import eu.kanade.domain.extension.interactor.RefreshExtensionStores
 import eu.kanade.domain.source.service.SourcePreferences
 import eu.kanade.tachiyomi.extension.ExtensionManager
 import eu.kanade.tachiyomi.extension.model.Extension
-import eu.kanade.tachiyomi.extension.model.LoadResult
 import eu.kanade.tachiyomi.extension.model.findAvailable
 import eu.kanade.tachiyomi.extension.model.isOutdatedComparedTo
-import eu.kanade.tachiyomi.extension.util.ExtensionLoader
-import exh.source.BlacklistedSources
-import exh.source.ExhPreferences
+import kotlinx.coroutines.flow.first
 import mihon.domain.extension.model.FetchedExtensions
 import mihon.domain.extension.repository.ExtensionStoreRepository
 import tachiyomi.core.common.util.lang.withIOContext
-import uy.kohesive.injekt.Injekt
-import uy.kohesive.injekt.api.get
 import uy.kohesive.injekt.injectLazy
 
 internal class ExtensionApi {
@@ -48,7 +43,7 @@ internal class ExtensionApi {
 
     suspend fun checkForUpdates(context: Context) {
         // KMK -->
-        val changedStores = refreshExtensionStores().toMutableList()
+        val changedStores = withIOContext { refreshExtensionStores().toMutableList() }
         // KMK <--
 
         val extensions = findExtensions()
@@ -56,18 +51,13 @@ internal class ExtensionApi {
             .also { changedStores += it.changedStores }
             .extensions
         extensionManager.warnAboutChangedStores(changedStores)
+
+        // Reuse the extensions already loaded by ExtensionManager instead of scanning all APKs twice
+        val installedExtensions = withIOContext {
+            extensionManager.isInitialized.first { it }
+            extensionManager.installedExtensionsFlow.value
+        }
         // KMK <--
-
-        // SY -->
-        val blacklistEnabled = sourcePreferences.enableSourceBlacklist.get()
-        // SY <--
-
-        val installedExtensions = ExtensionLoader.loadExtensions(context)
-            .filterIsInstance<LoadResult.Success>()
-            .map { it.extension }
-            // SY -->
-            .filterNot { it.isBlacklisted(blacklistEnabled) }
-        // SY <--
 
         val extensionsWithUpdate = mutableListOf<Extension.Installed>()
         for (installedExt in installedExtensions) {
@@ -85,19 +75,4 @@ internal class ExtensionApi {
             ExtensionUpdateNotifier(context).promptUpdates(extensionsWithUpdate.map { it.name })
         }
     }
-
-    // SY -->
-    private fun Extension.isBlacklisted(
-        blacklistEnabled: Boolean = sourcePreferences.enableSourceBlacklist.get(),
-        // KMK -->
-        isHentaiEnabled: Boolean = Injekt.get<ExhPreferences>().isHentaiEnabled.get(),
-        // KMK <--
-    ): Boolean {
-        return pkgName in BlacklistedSources.BLACKLISTED_EXTENSIONS &&
-            blacklistEnabled &&
-            // KMK -->
-            isHentaiEnabled
-        // KMK <--
-    }
-    // SY <--
 }

@@ -85,18 +85,24 @@ class CloudflareInterceptor(
     private fun intercept(chain: Interceptor.Chain, isRetry: Boolean): Response {
         // KMK <--
         val request = chain.request()
-        val lock = hostLocks.computeIfAbsent(request.url.host) { ReentrantReadWriteLock() }
-
         // KMK -->
         val host = request.url.host
-        // KMK -->
+        // Only hold a lock entry for hosts that have actually returned a Cloudflare challenge,
+        // avoiding retaining lock objects forever for every CDN and image host the app contacts.
+        val existingLock = hostLocks[host]
         // Only wait here for a solve that is running, and send the request without the lock: a source's interceptor can
         // wait for a request of its own to the same host on another thread, which would never get the write lock while
         // this one held the read lock. Reading the clearance before sending also notices one earned meanwhile outside
         // the lock, by the WebView screen or a request to another subdomain.
-        val (clearanceBefore, attempt) = lock.read { clearance(request.url) to solveAttempts[host] }
+        val (clearanceBefore, attempt) = if (existingLock != null) {
+            existingLock.read { clearance(request.url) to solveAttempts[host] }
+        } else {
+            clearance(request.url) to solveAttempts[host]
+        }
         val response = chain.send(request)
         if (!shouldIntercept(response)) return response
+        val lock = existingLock ?: hostLocks.computeIfAbsent(host) { ReentrantReadWriteLock() }
+        // KMK <--
         // The site may have redirected the request and challenged it there. That is where it has to be solved, and where
         // the clearance is stored: one for https isn't even visible from http.
         val challenged = response.request

@@ -27,6 +27,7 @@ import eu.kanade.core.preference.asState
 import eu.kanade.core.util.addOrRemove
 import eu.kanade.core.util.insertSeparators
 import eu.kanade.domain.chapter.interactor.GetAvailableScanlators
+import eu.kanade.domain.chapter.interactor.RemoveDuplicateChapters
 import eu.kanade.domain.chapter.interactor.SetReadStatus
 import eu.kanade.domain.manga.interactor.GetExcludedScanlators
 import eu.kanade.domain.manga.interactor.GetPagePreviews
@@ -108,6 +109,7 @@ import logcat.LogPriority
 import mihon.domain.chapter.interactor.FilterChaptersForDownload
 import mihon.domain.manga.model.toDomainManga
 import mihon.domain.source.interactor.UpdateMangaFromRemote
+import tachiyomi.core.common.i18n.pluralStringResource
 import tachiyomi.core.common.i18n.stringResource
 import tachiyomi.core.common.preference.CheckboxState
 import tachiyomi.core.common.preference.TriState
@@ -232,6 +234,7 @@ class MangaScreenModel(
     private val insertLibraryUpdateErrors: InsertLibraryUpdateErrors = Injekt.get(),
     private val insertLibraryUpdateErrorMessages: InsertLibraryUpdateErrorMessages = Injekt.get(),
     private val deleteChaptersFromDb: DeleteChapters = Injekt.get(),
+    private val removeDuplicateChaptersUseCase: RemoveDuplicateChapters = Injekt.get(),
     // KMK <--
 ) : StateScreenModel<MangaScreenModel.State>(State.Loading) {
 
@@ -1598,6 +1601,72 @@ class MangaScreenModel(
             }
         }
     }
+
+    fun showRemoveDuplicateChaptersDialog() {
+        val state = successState ?: return
+        screenModelScope.launchIO {
+            val mergedMangas = if (state.source.id == MERGED_SOURCE_ID) {
+                state.mergedData?.manga?.values?.toList().orEmpty()
+            } else {
+                emptyList()
+            }
+            val preview = removeDuplicateChaptersUseCase.preview(
+                manga = state.manga,
+                mergedMangas = mergedMangas,
+            )
+            if (!preview.hasAnyDuplicates) {
+                screenModelScope.launch {
+                    snackbarHostState.showSnackbar(
+                        message = context.stringResource(KMR.strings.remove_duplicate_chapters_none),
+                    )
+                }
+                return@launchIO
+            }
+            updateSuccessState { it.copy(dialog = Dialog.RemoveDuplicateChapters(preview)) }
+        }
+    }
+
+    fun removeDuplicateChapters(
+        mode: LibraryPreferences.DuplicateChapterMode,
+        deleteDownloads: Boolean,
+    ) {
+        val state = successState ?: return
+        screenModelScope.launchNonCancellable {
+            try {
+                val mergedTargets = if (state.source.id == MERGED_SOURCE_ID) {
+                    state.mergedData?.manga?.values?.map { mergedManga ->
+                        val mergedSource = state.mergedData.sources
+                            .find { it.id != MERGED_SOURCE_ID && mergedManga.source == it.id }
+                            ?: sourceManager.getOrStub(mergedManga.source)
+                        mergedManga to mergedSource
+                    }.orEmpty()
+                } else {
+                    emptyList()
+                }
+                val removedCount = removeDuplicateChaptersUseCase.await(
+                    manga = state.manga,
+                    source = state.source,
+                    mode = mode,
+                    deleteDownloads = deleteDownloads,
+                    mergedTargets = mergedTargets,
+                )
+                val message = if (removedCount > 0) {
+                    context.pluralStringResource(
+                        KMR.plurals.remove_duplicate_chapters_removed,
+                        removedCount,
+                        removedCount,
+                    )
+                } else {
+                    context.stringResource(KMR.strings.remove_duplicate_chapters_none)
+                }
+                screenModelScope.launch {
+                    snackbarHostState.showSnackbar(message = message)
+                }
+            } catch (e: Throwable) {
+                logcat(LogPriority.ERROR, e)
+            }
+        }
+    }
     // KMK <--
 
     private fun downloadNewChapters(chapters: List<Chapter>) {
@@ -1913,6 +1982,7 @@ class MangaScreenModel(
         // SY <--
 
         // KMK -->
+        data class RemoveDuplicateChapters(val preview: RemoveDuplicateChapters.Preview) : Dialog
         data object ClearManga : Dialog
         // KMK <--
 

@@ -53,6 +53,7 @@ fun MangaToolbar(
     // KMK -->
     onClickRelatedMangas: (() -> Unit)?,
     onClickSourceSettings: (() -> Unit)?,
+    onRemoveDuplicateChapters: () -> Unit,
     onClearManga: () -> Unit,
     onOpenMangaFolder: (() -> Unit)?,
     // KMK <--
@@ -243,6 +244,12 @@ fun MangaToolbar(
                             ),
                         )
                     }
+                    add(
+                        AppBar.OverflowAction(
+                            title = stringResource(KMR.strings.action_remove_duplicate_chapters),
+                            onClick = onRemoveDuplicateChapters,
+                        ),
+                    )
                     add(
                         AppBar.OverflowAction(
                             title = stringResource(KMR.strings.action_clear_manga),

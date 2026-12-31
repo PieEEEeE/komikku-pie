@@ -28,7 +28,9 @@ android {
     namespace = "eu.kanade.tachiyomi"
 
     defaultConfig {
-        applicationId = "app.komikku"
+        // KMK -->
+        applicationId = "app.komikku.pie"
+        // KMK <--
 
         versionCode = 84
         versionName = "1.14.3"

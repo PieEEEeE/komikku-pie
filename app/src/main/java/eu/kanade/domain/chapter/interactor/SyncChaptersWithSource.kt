@@ -20,6 +20,7 @@ import tachiyomi.domain.chapter.model.NoChaptersException
 import tachiyomi.domain.chapter.model.toChapterUpdate
 import tachiyomi.domain.chapter.repository.ChapterRepository
 import tachiyomi.domain.chapter.service.ChapterRecognition
+import tachiyomi.domain.chapter.service.deduplicateSourceChapters
 import tachiyomi.domain.library.service.LibraryPreferences
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.source.local.isLocal
@@ -61,23 +62,60 @@ class SyncChaptersWithSource(
         val now = ZonedDateTime.now()
         val nowMillis = now.toInstant().toEpochMilli()
 
-        val sourceChapters = rawSourceChapters
+        val rawPreparedChapters = rawSourceChapters
             .distinctBy { it.url }
             .mapIndexed { i, sChapter ->
-                Chapter.create()
+                var chapter = Chapter.create()
                     .copyFromSChapter(sChapter)
                     .copy(name = with(ChapterSanitizer) { sChapter.name.sanitize(manga.title) })
                     .copy(mangaId = manga.id, sourceOrder = i.toLong())
+
+                // Update metadata from source if necessary.
+                if (source is HttpSource) {
+                    val preparedSChapter = chapter.toSChapter()
+                    @Suppress("DEPRECATION")
+                    source.prepareNewChapter(preparedSChapter, manga.toSManga())
+                    chapter = chapter.copyFromSChapter(preparedSChapter)
+                }
+
+                // Recognize chapter number for the chapter.
+                val chapterNumber = ChapterRecognition.parseChapterNumber(
+                    manga.title,
+                    chapter.name,
+                    chapter.chapterNumber,
+                )
+                chapter.copy(chapterNumber = chapterNumber)
             }
 
         val dbChapters = getChaptersByMangaId.await(manga.id)
+        // KMK -->
+        val dbChaptersByUrl = dbChapters.associateBy { it.url }
+        val deduplicateMode = libraryPreferences.deduplicateSourceChapters.get()
+        val deduplicationResult = deduplicateSourceChapters(
+            chapters = rawPreparedChapters,
+            mode = deduplicateMode,
+            existingByUrl = dbChaptersByUrl,
+            isDownloaded = { chapter ->
+                downloadManager.isChapterDownloaded(
+                    chapter.name,
+                    chapter.scanlator,
+                    chapter.url,
+                    manga.ogTitle,
+                    manga.source,
+                )
+            },
+        )
+        val sourceChapters = deduplicationResult.kept
+            .mapIndexed { i, chapter -> chapter.copy(sourceOrder = i.toLong()) }
+        val sourceChapterUrls = sourceChapters.mapTo(HashSet(sourceChapters.size)) { it.url }
+        // KMK <--
 
         val newChapters = mutableListOf<Chapter>()
         val updatedChapters = mutableListOf<Chapter>()
         val removedChapters = dbChapters.filterNot { dbChapter ->
-            sourceChapters.any { sourceChapter ->
-                dbChapter.url == sourceChapter.url
-            }
+            // KMK -->
+            dbChapter.url in sourceChapterUrls
+            // KMK <--
         }
 
         // Used to not set upload date of older chapters
@@ -85,66 +123,77 @@ class SyncChaptersWithSource(
         var maxSeenUploadDate = 0L
 
         for (sourceChapter in sourceChapters) {
-            var chapter = sourceChapter
-
-            // Update metadata from source if necessary.
-            if (source is HttpSource) {
-                val sChapter = chapter.toSChapter()
-                @Suppress("DEPRECATION")
-                source.prepareNewChapter(sChapter, manga.toSManga())
-                chapter = chapter.copyFromSChapter(sChapter)
-            }
-
-            // Recognize chapter number for the chapter.
-            val chapterNumber = ChapterRecognition.parseChapterNumber(
-                manga.title,
-                chapter.name,
-                chapter.chapterNumber,
-            )
-            chapter = chapter.copy(chapterNumber = chapterNumber)
-
-            val dbChapter = dbChapters.find { it.url == chapter.url }
+            val chapter = sourceChapter
+            // KMK -->
+            val dbChapter = dbChaptersByUrl[chapter.url]
+            val mergedProgress = deduplicationResult.mergedProgressByUrl[chapter.url]
+            // KMK <--
 
             if (dbChapter == null) {
-                val toAddChapter = if (chapter.dateUpload == 0L) {
+                var toAddChapter = if (chapter.dateUpload == 0L) {
                     val altDateUpload = if (maxSeenUploadDate == 0L) nowMillis else maxSeenUploadDate
                     chapter.copy(dateUpload = altDateUpload)
                 } else {
                     maxSeenUploadDate = max(maxSeenUploadDate, sourceChapter.dateUpload)
                     chapter
                 }
+                // KMK -->
+                if (mergedProgress != null) {
+                    toAddChapter = toAddChapter.copy(
+                        read = mergedProgress.read,
+                        bookmark = mergedProgress.bookmark,
+                        lastPageRead = mergedProgress.lastPageRead,
+                    )
+                }
+                // KMK <--
                 newChapters.add(toAddChapter)
             } else {
-                if (shouldUpdateDbChapter.await(dbChapter, chapter)) {
-                    val shouldRenameChapter = downloadProvider.isChapterDirNameChanged(dbChapter, chapter) &&
-                        downloadManager.isChapterDownloaded(
-                            dbChapter.name,
-                            dbChapter.scanlator,
-                            dbChapter.url,
-                            // SY -->
-                            // manga.title,
-                            manga.ogTitle,
-                            // SY <--
-                            manga.source,
-                        )
+                // KMK -->
+                val needsMetadataUpdate = shouldUpdateDbChapter.await(dbChapter, chapter)
+                if (needsMetadataUpdate || mergedProgress != null) {
+                    if (needsMetadataUpdate) {
+                        val shouldRenameChapter = downloadProvider.isChapterDirNameChanged(dbChapter, chapter) &&
+                            downloadManager.isChapterDownloaded(
+                                dbChapter.name,
+                                dbChapter.scanlator,
+                                dbChapter.url,
+                                // SY -->
+                                // manga.title,
+                                manga.ogTitle,
+                                // SY <--
+                                manga.source,
+                            )
 
-                    if (shouldRenameChapter) {
-                        downloadManager.renameChapter(source, manga, dbChapter, chapter)
+                        if (shouldRenameChapter) {
+                            downloadManager.renameChapter(source, manga, dbChapter, chapter)
+                        }
                     }
 
-                    var toChangeChapter = dbChapter.copy(
-                        name = chapter.name,
-                        chapterNumber = chapter.chapterNumber,
-                        scanlator = chapter.scanlator,
-                        sourceOrder = chapter.sourceOrder,
-                        memo = chapter.memo,
-                    )
+                    var toChangeChapter = if (needsMetadataUpdate) {
+                        dbChapter.copy(
+                            name = chapter.name,
+                            chapterNumber = chapter.chapterNumber,
+                            scanlator = chapter.scanlator,
+                            sourceOrder = chapter.sourceOrder,
+                            memo = chapter.memo,
+                        )
+                    } else {
+                        dbChapter
+                    }
 
-                    if (chapter.dateUpload != 0L) {
+                    if (needsMetadataUpdate && chapter.dateUpload != 0L) {
                         toChangeChapter = toChangeChapter.copy(dateUpload = chapter.dateUpload)
+                    }
+                    if (mergedProgress != null) {
+                        toChangeChapter = toChangeChapter.copy(
+                            read = mergedProgress.read,
+                            bookmark = mergedProgress.bookmark,
+                            lastPageRead = mergedProgress.lastPageRead,
+                        )
                     }
                     updatedChapters.add(toChangeChapter)
                 }
+                // KMK <--
             }
         }
 
@@ -198,8 +247,10 @@ class SyncChaptersWithSource(
             if (!chapter.isRecognizedNumber || chapter.chapterNumber !in deletedChapterNumbers) return@map chapter
 
             chapter = chapter.copy(
-                read = chapter.chapterNumber in deletedReadChapterNumbers,
-                bookmark = chapter.chapterNumber in deletedBookmarkedChapterNumbers,
+                // KMK -->
+                read = chapter.read || chapter.chapterNumber in deletedReadChapterNumbers,
+                bookmark = chapter.bookmark || chapter.chapterNumber in deletedBookmarkedChapterNumbers,
+                // KMK <--
             )
 
             // Try to use the fetch date of the original entry to not pollute 'Updates' tab

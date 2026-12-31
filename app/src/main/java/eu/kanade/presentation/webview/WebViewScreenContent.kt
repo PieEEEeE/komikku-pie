@@ -113,7 +113,19 @@ fun WebViewScreenContent(
     // KMK <--
 
     DisposableEffect(Unit) {
-        onDispose { isActive = false }
+        onDispose {
+            isActive = false
+            // KMK -->
+            // Destroy all remaining WebViews on the stack (including popup windows) so renderer resources don't leak
+            windowStack.items.forEach { window ->
+                window.webView?.let { webView ->
+                    webView.stopLoading()
+                    webView.destroy()
+                    window.webView = null
+                }
+            }
+            // KMK <--
+        }
     }
 
     val headersHost = remember { url.toUri().host }
@@ -400,6 +412,9 @@ fun WebViewScreenContent(
                     // KMK <--
                 },
                 onDispose = { webView ->
+                    // KMK -->
+                    if (!isActive) return@WebView
+                    // KMK <--
                     val window = windowStack.items.find { it.webView == webView }
                     if (window == null) {
                         // If we couldn't find any window on the stack that owns this WebView, it means that we can

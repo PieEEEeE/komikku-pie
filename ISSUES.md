@@ -25,14 +25,6 @@ Severity: **race** = only under a thread-timing window, **minor** = small user i
 - **Fix:** use `xLogE(...)` in both handlers. `DiscordLoginScreen` uses `logcat` elsewhere too (it came from Anikku), so switch those at the same time or leave the file consistent and note why.
 - **Upstream:** not applicable (Komikku's own code). SY's `EhLoginWebViewScreen` has no renderer-crash handler.
 
-## The WebView screen never destroys the WebViews of popup windows
-
-- **Severity:** leak (pre-existing, from mihon)
-- **Where:** the `WebView` `onDispose` and the `windowStack` in `app/src/main/java/eu/kanade/presentation/webview/WebViewScreenContent.kt`.
-- **What happens:** every window a page opens with `window.open` (`onCreateWindow`) gets its own `WebView`, kept in `WebViewWindow.webView` so it can be shown again after going back. Only the WebView currently composed gets `onDispose`, and it is destroyed only when its window is no longer in `windowStack`. When the screen closes with popups open, the window is still on the stack, so no WebView is destroyed. They keep their page, clients and renderer resources until they are garbage collected. Because they stay alive with the shared `webClient`, all of them also get `onRenderProcessGone` when the renderer dies, so that handler must act only once per screen.
-- **Fix:** when the composable leaves composition (a `DisposableEffect` over the screen), destroy every window's `webView`.
-- **Upstream:** not fixed; mihon/main's dispose logic is unchanged, including after its Navigation 3 rewrite (`c0d3aeaeb5`).
-
 ## Other apps on the device can tunnel through the WebView proxy while it's on
 
 - **Severity:** minor (only while a Cloudflare solve or the WebView screen is open, and the other app gains only Komikku's network identity)
@@ -72,14 +64,6 @@ Severity: **race** = only under a thread-timing window, **minor** = small user i
 - **How to hit it:** let a source on a challenged site load in the background, solve the challenge by hand in the WebView screen meanwhile, and have the background challenge fail after that.
 - **Fix:** send the request with the new clearance first, and only remove it if the site challenges it again. That has to happen after the host's write lock is released, or a source's interceptor waiting for its own request can hang (see `intercept`), the Android user agent attempt then has to compare with the new clearance instead of the old one, and requests that wait for the solve must not each solve it again when the clearance turns out to be bad.
 - **Upstream:** not fixed; mihon/main and SY master remove the clearance after any failed solve, and Anikku has the same code as Komikku.
-
-## `CloudflareInterceptor.hostLocks` is never pruned
-
-- **Severity:** leak (small)
-- **Where:** the per-host lock map in `core/common/src/main/kotlin/eu/kanade/tachiyomi/network/interceptor/CloudflareInterceptor.kt` (mihon `5a5ff22c37`, picked as `cd262d11d9`).
-- **What happens:** `intercept` creates an entry for every host the shared client contacts, before knowing whether a challenge happens, and nothing removes it. Every CDN and image host the app ever reaches keeps a lock object for the life of the process.
-- **Fix:** only keep state for hosts that returned a challenge (take the lock only when an entry exists, create it on the first challenge), or use a bounded or weak-valued map.
-- **Upstream:** not fixed in mihon/main.
 
 ## The cherry-pick log's copy check treats app names in code as the same name
 
@@ -165,15 +149,6 @@ Severity: **race** = only under a thread-timing window, **minor** = small user i
 - **Fix:** rebuild `currentDelegatedSources` from the delegated sources of each extension-list emission (replace its contents in one step, so `handleSourceLibrary` runs once), instead of only adding to it.
 - **Not fixed in komikku-app/komikku's chore/source-id-matching:** the problem predates that branch (class-name matching had it too), and the fix changes how the map is filled, beyond replacing class names with IDs.
 - **Upstream:** not fixed; SY master fills the map the same way.
-
-## A cold start loads every installed extension on the main thread, twice
-
-- **Severity:** performance (grows with the number of installed extensions; with 272 of them a Galaxy Note 10+ took 36 s from process start to the first frame, about 30 s of it here)
-- **Where:** `init` and `initExtensions` in `app/src/main/java/eu/kanade/tachiyomi/extension/ExtensionManager.kt`, `loadExtensions` in `app/src/main/java/eu/kanade/tachiyomi/extension/util/ExtensionLoader.kt`, and `checkForUpdates` in `app/src/main/java/eu/kanade/tachiyomi/extension/api/ExtensionApi.kt`, called from the "Extensions updates" `LaunchedEffect` in `MainActivity`.
-- **What happens:** `ExtensionManager`'s `init` calls `initExtensions()`, so the thread that first asks Injekt for it, the main thread on a normal start, runs `ExtensionLoader.loadExtensions`. That function is `runBlocking { extPkgs.map { async { loadExtension(...) } }.awaitAll() }`: `async` without a dispatcher runs on the blocked thread, so the extensions load one after another (class loader, sources, icon). Then `MainActivity` calls `ExtensionApi().checkForUpdates(context)` on the main dispatcher on every cold start (since `79c978898f`), and only its `findExtensions()` moves to IO: its own `ExtensionLoader.loadExtensions(context)` loads everything again on the main thread, after the first frame was requested. Any process death in the background (see the storage provider one fixed in `EnhancedFilePrinter`, a crash, a trim) therefore shows as a long freeze when the app is reopened.
-- **How to hit it:** install a few hundred extensions, force-stop the app and open it. `adb logcat` shows `Displayed .../MainActivity: +36s` and `Davey! duration=14750ms`, with the `Unsupported class loader` lines of every extension on the main thread, in two runs.
-- **Fix:** pick mihon `5fa5f7e159` (below). For the second pass, take the installed extensions from `ExtensionManager.installedExtensionsFlow` in `checkForUpdates` instead of loading them again, or at least wrap the call in `withIOContext`.
-- **Upstream:** mihon `5fa5f7e159` "Load extensions off the main thread (#3788)" (SY `b884b203a1`) fixes the first pass and is not picked yet; its follow-up `270b78ba95` "Wait for extensions to load before the list is propagated (#3841)" goes with it. The second pass is removed by mihon `fdc2d40a1d` "Reload extensions when relevant settings are updated (#3954)", which passes the extensions `ExtensionManager` already loaded to `checkForUpdates`; that commit sits on a chain of unpicked ones (Metro DI `b2015d1ef3`, `5fadea61e7`, `7f342ca076`, `0fbaa1ecec`, `0e0bc6972a`, `e6d8efe6f8`), so only its `checkForUpdates` part can be taken early. mihon/main has since reworked the loader further (`b15af71b94` loads the icons through Coil) and no longer has `ExtensionApi`.
 
 ## Switching the global search filter refetches results that were waiting for the next batch
 

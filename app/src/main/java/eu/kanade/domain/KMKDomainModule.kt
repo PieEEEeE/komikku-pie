@@ -1,6 +1,8 @@
 package eu.kanade.domain
 
+import eu.kanade.domain.chapter.interactor.RemoveDuplicateChapters
 import eu.kanade.domain.extension.interactor.RefreshExtensionStores
+import eu.kanade.domain.manga.interactor.MergeDuplicateSourceManga
 import mihon.domain.migration.usecases.GetMigrationDuplicates
 import tachiyomi.data.libraryUpdateError.LibraryUpdateErrorRepositoryImpl
 import tachiyomi.data.libraryUpdateError.LibraryUpdateErrorWithRelationsRepositoryImpl
@@ -41,5 +43,25 @@ class KMKDomainModule : InjektModule {
 
         addFactory { RefreshExtensionStores(get(), get()) }
         addFactory { GetMigrationDuplicates(get(), get()) }
+        addFactory { RemoveDuplicateChapters(get(), get(), get(), get()) }
+        addFactory {
+            MergeDuplicateSourceManga(
+                getFavorites = get(),
+                getChaptersByMangaId = get(),
+                updateChapter = get(),
+                deleteChapters = get(),
+                getHistory = get(),
+                upsertHistory = get(),
+                getCategories = get(),
+                setMangaCategories = get(),
+                getTracks = get(),
+                insertTrack = get(),
+                updateManga = get(),
+                coverCache = get(),
+                downloadManager = get(),
+                sourceManager = get(),
+                libraryPreferences = get(),
+            )
+        }
     }
 }

@@ -16,6 +16,7 @@ import eu.kanade.core.preference.asState
 import eu.kanade.core.util.fastFilterNot
 import eu.kanade.domain.base.BasePreferences
 import eu.kanade.domain.chapter.interactor.SetReadStatus
+import eu.kanade.domain.manga.interactor.MergeDuplicateSourceManga
 import eu.kanade.domain.manga.interactor.SmartSearchMerge
 import eu.kanade.domain.manga.interactor.UpdateManga
 import eu.kanade.domain.source.service.SourcePreferences
@@ -118,6 +119,7 @@ import tachiyomi.domain.manga.model.CustomMangaInfo
 import tachiyomi.domain.manga.model.Manga
 import tachiyomi.domain.manga.model.MangaUpdate
 import tachiyomi.domain.manga.model.applyFilter
+import tachiyomi.domain.manga.service.InSourceDuplicateGroup
 import tachiyomi.domain.source.model.StubSource
 import tachiyomi.domain.source.service.SourceManager
 import tachiyomi.domain.track.interactor.GetTracks
@@ -164,6 +166,7 @@ class LibraryScreenModel(
     // SY <--
     // KMK -->
     private val smartSearchMerge: SmartSearchMerge = Injekt.get(),
+    private val mergeDuplicateSourceManga: MergeDuplicateSourceManga = Injekt.get(),
     // KMK <--
 ) : StateScreenModel<LibraryScreenModel.State>(State()) {
 
@@ -1521,6 +1524,28 @@ class LibraryScreenModel(
         val mangaList = state.value.selectedManga
         mutableState.update { it.copy(dialog = Dialog.ResetInfoManga(mangaList)) }
     }
+
+    fun scanAndOpenDuplicateEntriesDialog(onNoDuplicates: () -> Unit) {
+        screenModelScope.launchIO {
+            val summaries = mergeDuplicateSourceManga.scan()
+            if (summaries.isEmpty()) {
+                withUIContext { onNoDuplicates() }
+            } else {
+                mutableState.update { it.copy(dialog = Dialog.RemoveDuplicateEntries(summaries)) }
+            }
+        }
+    }
+
+    fun mergeDuplicateEntries(
+        groups: List<InSourceDuplicateGroup>,
+        deleteDownloads: Boolean,
+        onComplete: (Int) -> Unit,
+    ) {
+        screenModelScope.launchNonCancellable {
+            val result = mergeDuplicateSourceManga.merge(groups, deleteDownloads)
+            withUIContext { onComplete(result.removedEntries) }
+        }
+    }
     // KMK <--
 
     fun closeDialog() {
@@ -1536,6 +1561,9 @@ class LibraryScreenModel(
         data class DeleteManga(val manga: List<Manga>) : Dialog
         // KMK -->
         data class ResetInfoManga(val manga: List<Manga>) : Dialog
+        data class RemoveDuplicateEntries(
+            val summaries: List<MergeDuplicateSourceManga.SourceDuplicateSummary>,
+        ) : Dialog
         // KMK <--
 
         // SY -->

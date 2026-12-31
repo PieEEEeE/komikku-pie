@@ -54,6 +54,7 @@ import eu.kanade.presentation.manga.MangaScreen
 import eu.kanade.presentation.manga.components.ClearMangaDialog
 import eu.kanade.presentation.manga.components.DeleteChaptersDialog
 import eu.kanade.presentation.manga.components.MangaCoverDialog
+import eu.kanade.presentation.manga.components.RemoveDuplicateChaptersDialog
 import eu.kanade.presentation.manga.components.ScanlatorFilterDialog
 import eu.kanade.presentation.manga.components.SetIntervalDialog
 import eu.kanade.presentation.more.settings.screen.SettingsEhScreen
@@ -414,6 +415,7 @@ class MangaScreen(
                     else -> {}
                 }
             }.takeIf { isConfigurableSource },
+            onRemoveDuplicateChapters = { screenModel.showRemoveDuplicateChaptersDialog() },
             onClearManga = { screenModel.showClearMangaDialog() },
             onOpenMangaFolder = {
                 if (successState.mergedData == null) {
@@ -646,6 +648,13 @@ class MangaScreen(
             }
             // SY <--
             // KMK -->
+            is MangaScreenModel.Dialog.RemoveDuplicateChapters -> {
+                RemoveDuplicateChaptersDialog(
+                    preview = dialog.preview,
+                    onDismissRequest = onDismissRequest,
+                    onConfirm = screenModel::removeDuplicateChapters,
+                )
+            }
             is MangaScreenModel.Dialog.ClearManga -> {
                 ClearMangaDialog(
                     onDismissRequest = onDismissRequest,

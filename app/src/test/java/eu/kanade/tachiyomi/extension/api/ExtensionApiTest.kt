@@ -11,6 +11,7 @@ import io.mockk.every
 import io.mockk.mockk
 import io.mockk.mockkObject
 import io.mockk.unmockkObject
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.test.runTest
 import mihon.domain.extension.model.ChangedExtensionStore
 import mihon.domain.extension.model.ExtensionStore
@@ -29,7 +30,10 @@ class ExtensionApiTest {
 
     private val repository = mockk<ExtensionStoreRepository>()
     private val refreshExtensionStores = mockk<RefreshExtensionStores>()
-    private val extensionManager = mockk<ExtensionManager>(relaxUnitFun = true)
+    private val extensionManager = mockk<ExtensionManager>(relaxUnitFun = true) {
+        every { isInitialized } returns MutableStateFlow(true)
+        every { installedExtensionsFlow } returns MutableStateFlow(emptyList())
+    }
     private val sourcePreferences = mockk<SourcePreferences> {
         every { disabledRepos } returns InMemoryPreference("disabled_repos", null, emptySet())
         every { enableSourceBlacklist } returns InMemoryPreference("blacklist", null, true)
@@ -47,9 +51,8 @@ class ExtensionApiTest {
             addSingleton(extensionManager)
             addSingleton(sourcePreferences)
         }
-        // Reading the installed extensions needs the package manager; none are installed here.
         mockkObject(ExtensionLoader)
-        every { ExtensionLoader.loadExtensions(any()) } returns emptyList()
+        coEvery { ExtensionLoader.loadExtensions(any()) } returns emptyList()
         coEvery { refreshExtensionStores() } returns emptyList()
         coEvery { repository.fetchExtensions(any()) } returns FetchedExtensions()
     }
@@ -81,6 +84,13 @@ class ExtensionApiTest {
         ExtensionApi().checkForUpdates(context)
 
         coVerify { extensionManager.warnAboutChangedStores(listOf(refreshed, fetched)) }
+    }
+
+    @Test
+    fun `update check reuses ExtensionManager instead of reloading all extensions`() = runTest {
+        ExtensionApi().checkForUpdates(context)
+
+        coVerify(exactly = 0) { ExtensionLoader.loadExtensions(any()) }
     }
 
     private fun store(indexUrl: String) = ExtensionStore(
