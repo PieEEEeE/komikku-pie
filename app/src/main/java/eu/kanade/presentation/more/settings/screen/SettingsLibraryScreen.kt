@@ -240,6 +240,31 @@ object SettingsLibraryScreen : SearchableSettings {
                     preference = libraryPreferences.showUpdatingProgressBanner,
                     title = stringResource(KMR.strings.pref_show_updating_progress_banner),
                 ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = libraryPreferences.libraryUpdateRequestDelay,
+                    entries = persistentMapOf(
+                        LibraryPreferences.UpdateRequestDelay.None to
+                            stringResource(KMR.strings.pref_library_update_request_delay_none),
+                        LibraryPreferences.UpdateRequestDelay.Short to
+                            stringResource(KMR.strings.pref_library_update_request_delay_short),
+                        LibraryPreferences.UpdateRequestDelay.Medium to
+                            stringResource(KMR.strings.pref_library_update_request_delay_medium),
+                        LibraryPreferences.UpdateRequestDelay.Long to
+                            stringResource(KMR.strings.pref_library_update_request_delay_long),
+                    ),
+                    title = stringResource(KMR.strings.pref_library_update_request_delay),
+                ),
+                Preference.PreferenceItem.ListPreference(
+                    preference = libraryPreferences.libraryUpdateConcurrentSources,
+                    entries = persistentMapOf(
+                        1 to "1",
+                        2 to "2",
+                        3 to "3",
+                        4 to "4",
+                        5 to stringResource(KMR.strings.pref_library_update_concurrent_sources_default),
+                    ),
+                    title = stringResource(KMR.strings.pref_library_update_concurrent_sources),
+                ),
                 // KMK <--
             ),
         )

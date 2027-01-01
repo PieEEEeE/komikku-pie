@@ -45,6 +45,16 @@ class LibraryPreferences(
         Preference.appStateKey("pref_show_updating_progress_banner_key"),
         true,
     )
+
+    val libraryUpdateRequestDelay: Preference<UpdateRequestDelay> = preferenceStore.getEnum(
+        "pref_library_update_request_delay",
+        UpdateRequestDelay.None,
+    )
+
+    val libraryUpdateConcurrentSources: Preference<Int> = preferenceStore.getInt(
+        "pref_library_update_concurrent_sources",
+        5,
+    )
     // KMK <--
 
     val coverRatios: Preference<Set<String>> = preferenceStore.getStringSet(
@@ -290,6 +300,13 @@ class LibraryPreferences(
         Disabled,
         SameScanlator,
         AllScanlators,
+    }
+
+    enum class UpdateRequestDelay(val minDelayMs: Long, val maxDelayMs: Long) {
+        None(0L, 0L),
+        Short(500L, 1_500L),
+        Medium(1_500L, 3_000L),
+        Long(3_000L, 5_000L),
     }
     // KMK <--
 

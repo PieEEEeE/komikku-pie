@@ -47,6 +47,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
@@ -74,6 +75,7 @@ import tachiyomi.domain.library.service.LibraryPreferences.Companion.MANGA_HAS_U
 import tachiyomi.domain.library.service.LibraryPreferences.Companion.MANGA_NON_COMPLETED
 import tachiyomi.domain.library.service.LibraryPreferences.Companion.MANGA_NON_READ
 import tachiyomi.domain.library.service.LibraryPreferences.Companion.MANGA_OUTSIDE_RELEASE_PERIOD
+import tachiyomi.domain.library.service.SourceUpdateRateLimitGuard
 import tachiyomi.domain.libraryUpdateError.interactor.DeleteLibraryUpdateErrors
 import tachiyomi.domain.libraryUpdateError.interactor.InsertLibraryUpdateErrors
 import tachiyomi.domain.libraryUpdateError.model.LibraryUpdateError
@@ -416,7 +418,11 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
      * @return an observable delivering the progress of each update.
      */
     private suspend fun updateChapterList() {
-        val semaphore = Semaphore(5)
+        // KMK -->
+        val maxConcurrentSources = libraryPreferences.libraryUpdateConcurrentSources.get().coerceIn(1, 5)
+        val requestDelay = libraryPreferences.libraryUpdateRequestDelay.get()
+        val semaphore = Semaphore(maxConcurrentSources)
+        // KMK <--
         val progressCount = AtomicInt(0)
         val currentlyUpdatingManga = CopyOnWriteArrayList<Manga>()
         val newUpdates = CopyOnWriteArrayList<Pair<Manga, Array<Chapter>>>()
@@ -459,53 +465,104 @@ class LibraryUpdateJob(private val context: Context, workerParams: WorkerParamet
                                     }
                                 }
                             }
-                            mangaInSource.forEach { libraryManga ->
+                            // KMK -->
+                            val rateLimitGuard = SourceUpdateRateLimitGuard(
+                                baseDelayRangeMs = requestDelay.minDelayMs..requestDelay.maxDelayMs,
+                            )
+                            var processedInSource = 0
+                            // KMK <--
+                            for (libraryManga in mangaInSource) {
                                 val manga = libraryManga.manga
                                 ensureActive()
 
+                                // KMK -->
+                                if (rateLimitGuard.isCircuitBroken) {
+                                    logcat(LogPriority.WARN) {
+                                        "Stopping remaining updates for rate-limited source ${manga.source}"
+                                    }
+                                    break
+                                }
+                                // KMK <--
+
                                 // Don't continue to update if manga is not in library
                                 if (getManga.await(manga.id)?.favorite != true) {
-                                    return@forEach
+                                    continue
                                 }
+
+                                // KMK -->
+                                val interRequestDelayMs = rateLimitGuard.nextInterRequestDelayMs(processedInSource)
+                                if (interRequestDelayMs > 0L) {
+                                    delay(interRequestDelayMs)
+                                }
+                                processedInSource++
+                                // KMK <--
 
                                 withUpdateNotification(
                                     currentlyUpdatingManga,
                                     progressCount,
                                     manga,
                                 ) {
-                                    try {
-                                        val newChapters = updateManga(manga, fetchWindow)
-                                            .sortedByDescending { it.sourceOrder }
+                                    // KMK -->
+                                    var attempt = 0
+                                    while (true) {
+                                        try {
+                                            val newChapters = updateManga(manga, fetchWindow)
+                                                .sortedByDescending { it.sourceOrder }
 
-                                        if (newChapters.isNotEmpty()) {
-                                            val chaptersToDownload = filterChaptersForDownload.await(manga, newChapters)
+                                            rateLimitGuard.onSuccess()
 
-                                            if (chaptersToDownload.isNotEmpty()) {
-                                                downloadChapters(manga, chaptersToDownload)
-                                                hasDownloads.store(true)
+                                            if (newChapters.isNotEmpty()) {
+                                                val chaptersToDownload = filterChaptersForDownload.await(manga, newChapters)
+
+                                                if (chaptersToDownload.isNotEmpty()) {
+                                                    downloadChapters(manga, chaptersToDownload)
+                                                    hasDownloads.store(true)
+                                                }
+
+                                                libraryPreferences.newUpdatesCount.getAndSet { it + newChapters.size }
+
+                                                // Convert to the manga that contains new chapters
+                                                newUpdates.add(manga to newChapters.toTypedArray())
+                                            }
+                                            clearErrorFromDB(mangaId = manga.id)
+                                            break
+                                        } catch (e: Throwable) {
+                                            ensureActive()
+                                            if (SourceUpdateRateLimitGuard.isRateLimitError(e)) {
+                                                when (val decision = rateLimitGuard.onRateLimitError(attempt)) {
+                                                    is SourceUpdateRateLimitGuard.RateLimitDecision.RetryAfter -> {
+                                                        attempt++
+                                                        logcat(LogPriority.WARN) {
+                                                            "Rate-limited on source ${manga.source} for ${manga.title}; backing off ${decision.delayMs}ms before retry"
+                                                        }
+                                                        delay(decision.delayMs)
+                                                        continue
+                                                    }
+                                                    is SourceUpdateRateLimitGuard.RateLimitDecision.GiveUp -> {
+                                                        // Fall through to record failure below
+                                                    }
+                                                }
+                                            } else {
+                                                rateLimitGuard.onNonRateLimitError()
                                             }
 
-                                            libraryPreferences.newUpdatesCount.getAndSet { it + newChapters.size }
+                                            val errorMessage = when (e) {
+                                                is NoChaptersException ->
+                                                    context.stringResource(MR.strings.no_chapters_error)
+                                                // failedUpdates will already have the source,
+                                                // don't need to copy it into the message
+                                                is SourceNotInstalledException -> context.stringResource(
+                                                    MR.strings.loader_not_implemented_error,
+                                                )
 
-                                            // Convert to the manga that contains new chapters
-                                            newUpdates.add(manga to newChapters.toTypedArray())
+                                                else -> e.message
+                                            }
+                                            writeErrorToDB(manga to errorMessage)
+                                            failedUpdates.add(manga to errorMessage)
+                                            break
                                         }
-                                        clearErrorFromDB(mangaId = manga.id)
-                                    } catch (e: Throwable) {
-                                        val errorMessage = when (e) {
-                                            is NoChaptersException ->
-                                                context.stringResource(MR.strings.no_chapters_error)
-                                            // failedUpdates will already have the source,
-                                            // don't need to copy it into the message
-                                            is SourceNotInstalledException -> context.stringResource(
-                                                MR.strings.loader_not_implemented_error,
-                                            )
-
-                                            else -> e.message
-                                        }
-                                        writeErrorToDB(manga to errorMessage)
-                                        failedUpdates.add(manga to errorMessage)
                                     }
+                                    // KMK <--
                                 }
                             }
                         }
